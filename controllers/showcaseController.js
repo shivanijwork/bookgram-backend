@@ -4,7 +4,7 @@ const { searchBooks, enrich, bestMatch } = require("../utils/bookSources");
 // Well-known books for the landing page, shown with their real covers and drawn spines.
 // Looked up once, saved as shared Works, and kept in memory after that.
 const SHOWCASE = [
-  "The Midnight Library Matt Haig", "Ikigai Francesc Miralles", "Atomic Habits James Clear", "The Alchemist Paulo Coelho",
+  "The Midnight Library Matt Haig", "The Seven Husbands of Evelyn Hugo Taylor Jenkins Reid", "Atomic Habits James Clear", "The Alchemist Paulo Coelho",
   "Normal People Sally Rooney", "Pride and Prejudice Jane Austen", "Little Women Louisa May Alcott", "Educated Tara Westover",
   "Sapiens Yuval Noah Harari", "Circe Madeline Miller", "Verity Colleen Hoover", "The Hobbit Tolkien", "Becoming Michelle Obama",
 ];
