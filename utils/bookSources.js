@@ -212,4 +212,22 @@ async function enrich(book) {
   return { ...book, coverUrl, pageCount, ...colors };
 }
 
-module.exports = { searchBooks, enrich, spineColors };
+// Pick the result that is really the book asked for (search ranking can put a lookalike first).
+const norm = (t = "") => t.toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\s+/g, " ").trim();
+function bestMatch(query, results) {
+  const q = norm(query);
+  const score = (b) => {
+    const t = norm(b.title), a = norm(b.authors[0] || "");
+    let s = 0;
+    if (q.startsWith(t) || q === t) s += 6;
+    else if (q.includes(t)) s += 4;
+    else if (t.split(" ").every((w) => q.includes(w))) s += 2;
+    if (a && a.split(" ").some((w) => w.length > 2 && q.includes(w))) s += 3;
+    if (b.coverUrl) s += 1;
+    if (/workbook|summary|study guide|analysis of/i.test(b.title)) s -= 5;
+    return s;
+  };
+  return [...results].sort((x, y) => score(y) - score(x))[0];
+}
+
+module.exports = { searchBooks, enrich, spineColors, bestMatch };

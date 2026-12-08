@@ -1,7 +1,7 @@
 // Adding books to a reader's shelf from search results (shared by "add one" and "import a list").
 const Work = require("../models/Work");
 const Book = require("../models/Book");
-const { enrich, searchBooks } = require("../utils/bookSources");
+const { enrich, searchBooks, bestMatch } = require("../utils/bookSources");
 const { applyStatusDates } = require("../utils/bookValidation");
 
 // Find or create the shared Work for a search result. The cover and spine colours are worked out only once per book.
@@ -62,7 +62,7 @@ async function importTitles(user, titles, status) {
     while (queue.length) {
       const title = queue.shift();
       try {
-        const [best] = await searchBooks(title, 5);
+        const best = bestMatch(title, await searchBooks(title, 8));
         if (!best) { missing.push(title); continue; }
         const { book, created } = await addToShelf(user, best, status);
         (created ? added : skipped).push(book.title);

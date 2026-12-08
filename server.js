@@ -7,6 +7,7 @@ const bookRoutes = require("./routes/bookRoutes");
 const journeyRoutes = require("./routes/journeyRoutes");
 const { search } = require("./controllers/searchController");
 const { profile } = require("./controllers/publicController");
+const { showcase, cover } = require("./controllers/showcaseController");
 const { searchRateLimit } = require("./middleware/rateLimit");
 const { notFound, errorHandler } = require("./middleware/errorMiddleware");
 
@@ -46,6 +47,8 @@ app.use("/api/books", bookRoutes);
 app.use("/api/me", journeyRoutes);
 app.get("/api/search", searchRateLimit, search);
 app.get("/api/u/:username", profile);
+app.get("/api/showcase", showcase);
+app.get("/api/cover", cover);
 
 app.get("/", (req, res) => res.send("Bookgram API running"));
 app.use(notFound);
