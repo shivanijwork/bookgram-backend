@@ -69,3 +69,42 @@ exports.me = (req, res) => res.json({
   message: "Current user fetched successfully",
   data: { user: req.user.toSafeObject() },
 });
+
+// Profile settings: name, username (for the public link), public on/off, bio, yearly goal.
+exports.updateMe = async (req, res, next) => {
+  try {
+    const user = req.user;
+    const errors = [];
+    const { name, username, isPublic, bio, readingGoal } = req.body;
+    if (name !== undefined) {
+      if (typeof name !== "string" || !name.trim() || name.length > 80) errors.push({ field: "name", message: "Name is required" });
+      else user.name = name.trim();
+    }
+    if (username !== undefined) {
+      const u = typeof username === "string" ? username.trim().toLowerCase().replace(/^@/, "") : "";
+      if (!/^[a-z0-9_.]{3,24}$/.test(u)) errors.push({ field: "username", message: "Username can use 3–24 letters, numbers, dots and underscores" });
+      else if (await User.exists({ username: u, _id: { $ne: user._id } })) errors.push({ field: "username", message: "That username is taken" });
+      else user.username = u;
+    }
+    if (isPublic !== undefined) {
+      if (typeof isPublic !== "boolean") errors.push({ field: "isPublic", message: "Choose public or private" });
+      else if (isPublic && !user.username && !(username && !errors.length)) errors.push({ field: "username", message: "Pick a username before making your shelf public" });
+      else user.isPublic = isPublic;
+    }
+    if (bio !== undefined) {
+      if (typeof bio !== "string" || bio.length > 160) errors.push({ field: "bio", message: "Bio can be up to 160 characters" });
+      else user.bio = bio.trim();
+    }
+    if (readingGoal !== undefined) {
+      const g = Number(readingGoal);
+      if (!Number.isInteger(g) || g < 0 || g > 1000) errors.push({ field: "readingGoal", message: "Goal must be 0 to 1000 books" });
+      else user.readingGoal = g;
+    }
+    if (errors.length) return res.status(400).json({ status: false, message: errors[0].message, errors });
+    await user.save();
+    return res.json({ status: true, message: "Profile saved", data: { user: user.toSafeObject() } });
+  } catch (error) {
+    if (error.code === 11000) return res.status(409).json({ status: false, message: "That username is taken", errors: [{ field: "username", message: "That username is taken" }] });
+    return next(error);
+  }
+};

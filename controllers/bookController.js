@@ -1,19 +1,47 @@
 const mongoose = require("mongoose");
 const Book = require("../models/Book");
-const { BOOK_FIELDS, normalizeBookInput, validateBookInput } = require("../utils/bookValidation");
+const { addToShelf, importTitles } = require("../services/shelf");
+const { validateBookInput, normalizeBookInput, applyStatusDates, STATUSES } = require("../utils/bookValidation");
 
 const invalidId = (id) => !mongoose.Types.ObjectId.isValid(id);
 const notFound = (res) => res.status(404).json({ status: false, message: "Book not found", errors: [] });
-const validationFailure = (res, errors) => res.status(400).json({ status: false, message: "Please correct the highlighted fields", errors });
+const fail = (res, errors, code = 400) => res.status(code).json({ status: false, message: errors[0]?.message || "Please check the details", errors });
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// Add a book from a search result ({ sourceKey, title, authors, coverUrl, ... }) or, as a fallback, by hand ({ title, author }).
 exports.createBook = async (req, res, next) => {
   try {
-    const errors = validateBookInput(req.body);
-    if (errors.length) return validationFailure(res, errors);
-    const input = normalizeBookInput(req.body);
-    const book = await Book.create({ ...input, user: req.user._id });
-    return res.status(201).json({ status: true, message: "Book added successfully", data: { book } });
+    const status = STATUSES.includes(req.body.status) ? req.body.status : "tbr";
+    const { result } = req.body;
+    if (result && typeof result.sourceKey === "string" && /^(gb|ol|ap):/.test(result.sourceKey) && result.title) {
+      const { book, created } = await addToShelf(req.user, result, status);
+      return res.status(created ? 201 : 200).json({
+        status: true, message: created ? "Added to your shelf" : "Already on your shelf", data: { book, created },
+      });
+    }
+    // manual entry (for books the search can't find)
+    const input = { title: req.body.title, author: req.body.author || "", coverUrl: req.body.coverUrl || "", status };
+    const errors = validateBookInput(input);
+    if (!input.title) errors.push({ field: "title", message: "Title is required" });
+    if (errors.length) return fail(res, errors);
+    const book = new Book({ ...normalizeBookInput(input), user: req.user._id });
+    applyStatusDates(book, status);
+    await book.save();
+    return res.status(201).json({ status: true, message: "Added to your shelf", data: { book, created: true } });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+exports.importBooks = async (req, res, next) => {
+  try {
+    const titles = (Array.isArray(req.body.titles) ? req.body.titles : [])
+      .filter((t) => typeof t === "string").map((t) => t.trim().slice(0, 200)).filter(Boolean);
+    if (!titles.length) return fail(res, [{ field: "titles", message: "Add at least one book name" }]);
+    if (titles.length > 60) return fail(res, [{ field: "titles", message: "Import up to 60 books at a time" }]);
+    const status = STATUSES.includes(req.body.status) ? req.body.status : "read";
+    const data = await importTitles(req.user, [...new Set(titles)], status);
+    return res.json({ status: true, message: `Added ${data.added.length} books`, data });
   } catch (error) {
     return next(error);
   }
@@ -21,34 +49,17 @@ exports.createBook = async (req, res, next) => {
 
 exports.getBooks = async (req, res, next) => {
   try {
-    const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
-    const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 24));
+    const limit = Math.min(500, Math.max(1, Number.parseInt(req.query.limit, 10) || 200));
     const filter = { user: req.user._id };
-
-    if (["tbr", "reading", "read"].includes(req.query.status)) filter.status = req.query.status;
-    if (req.query.genre) filter.genre = new RegExp(`^${escapeRegex(req.query.genre.trim())}$`, "i");
-    if (req.query.tag) filter.tags = new RegExp(`^${escapeRegex(req.query.tag.trim())}$`, "i");
+    if (STATUSES.includes(req.query.status)) filter.status = req.query.status;
+    if (req.query.favourite === "true") filter.favourite = true;
     if (req.query.search?.trim()) {
       const search = new RegExp(escapeRegex(req.query.search.trim()), "i");
       filter.$or = [{ title: search }, { author: search }];
     }
-
-    const sorts = {
-      newest: { createdAt: -1 }, oldest: { createdAt: 1 },
-      "title-asc": { title: 1 }, "title-desc": { title: -1 },
-      "author-asc": { author: 1 }, "rating-desc": { rating: -1, createdAt: -1 },
-    };
-    const sort = sorts[req.query.sort] || sorts.newest;
-    const [books, total] = await Promise.all([
-      Book.find(filter).sort(sort).skip((page - 1) * limit).limit(limit),
-      Book.countDocuments(filter),
-    ]);
-
-    return res.json({
-      status: true,
-      message: "Books fetched successfully",
-      data: { books, pagination: { page, limit, total, pages: Math.ceil(total / limit) } },
-    });
+    const sorts = { newest: { createdAt: -1 }, oldest: { createdAt: 1 }, title: { title: 1 }, finished: { finishedAt: -1 }, rating: { rating: -1 } };
+    const books = await Book.find(filter).select("-spineImage -quotes -description").sort(sorts[req.query.sort] || sorts.newest).limit(limit);
+    return res.json({ status: true, message: "Books fetched", data: { books } });
   } catch (error) {
     return next(error);
   }
@@ -57,9 +68,9 @@ exports.getBooks = async (req, res, next) => {
 exports.getBook = async (req, res, next) => {
   try {
     if (invalidId(req.params.id)) return notFound(res);
-    const book = await Book.findOne({ _id: req.params.id, user: req.user._id });
+    const book = await Book.findOne({ _id: req.params.id, user: req.user._id }).select("-spineImage");
     if (!book) return notFound(res);
-    return res.json({ status: true, message: "Book fetched successfully", data: { book } });
+    return res.json({ status: true, message: "Book fetched", data: { book } });
   } catch (error) {
     return next(error);
   }
@@ -68,36 +79,55 @@ exports.getBook = async (req, res, next) => {
 exports.updateBook = async (req, res, next) => {
   try {
     if (invalidId(req.params.id)) return notFound(res);
-    const suppliedFields = BOOK_FIELDS.filter((field) => Object.prototype.hasOwnProperty.call(req.body, field));
-    if (!suppliedFields.length) return validationFailure(res, [{ field: "form", message: "Provide at least one book field to update" }]);
-    const input = Object.fromEntries(suppliedFields.map((field) => [field, req.body[field]]));
-    const errors = validateBookInput(input, { partial: true });
-    if (errors.length) return validationFailure(res, errors);
-    const book = await Book.findOneAndUpdate(
-      { _id: req.params.id, user: req.user._id },
-      { $set: normalizeBookInput(input) },
-      { new: true, runValidators: true }
-    );
+    const errors = validateBookInput(req.body);
+    if (errors.length) return fail(res, errors);
+    const book = await Book.findOne({ _id: req.params.id, user: req.user._id });
     if (!book) return notFound(res);
-    return res.json({ status: true, message: "Book updated successfully", data: { book } });
+    const input = normalizeBookInput(req.body);
+    const statusChanged = input.status && input.status !== book.status;
+    Object.assign(book, input);
+    if (statusChanged) applyStatusDates(book, input.status);
+    if (book.pageCount && book.currentPage > book.pageCount) book.currentPage = book.pageCount;
+    await book.save();
+    return res.json({ status: true, message: "Saved", data: { book } });
   } catch (error) {
     return next(error);
   }
 };
 
-exports.updateBookStatus = async (req, res, next) => {
+exports.updateBookStatus = (req, res, next) => {
+  req.body = { status: req.body.status };
+  return exports.updateBook(req, res, next);
+};
+
+exports.addQuote = async (req, res, next) => {
   try {
     if (invalidId(req.params.id)) return notFound(res);
-    const input = { status: req.body.status };
-    const errors = validateBookInput(input, { partial: true });
-    if (errors.length) return validationFailure(res, errors);
+    const text = typeof req.body.text === "string" ? req.body.text.trim() : "";
+    if (!text || text.length > 1000) return fail(res, [{ field: "text", message: "Write a quote (up to 1000 characters)" }]);
+    const page = Number.isInteger(Number(req.body.page)) && req.body.page !== "" && req.body.page !== null ? Number(req.body.page) : null;
+    const book = await Book.findOneAndUpdate(
+      { _id: req.params.id, user: req.user._id, "quotes.49": { $exists: false } },
+      { $push: { quotes: { text, page } } },
+      { new: true }
+    ).select("-spineImage");
+    if (!book) return notFound(res);
+    return res.status(201).json({ status: true, message: "Quote saved", data: { book } });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+exports.deleteQuote = async (req, res, next) => {
+  try {
+    if (invalidId(req.params.id) || invalidId(req.params.quoteId)) return notFound(res);
     const book = await Book.findOneAndUpdate(
       { _id: req.params.id, user: req.user._id },
-      { $set: input },
-      { new: true, runValidators: true }
-    );
+      { $pull: { quotes: { _id: req.params.quoteId } } },
+      { new: true }
+    ).select("-spineImage");
     if (!book) return notFound(res);
-    return res.json({ status: true, message: "Reading status updated", data: { book } });
+    return res.json({ status: true, message: "Quote removed", data: { book } });
   } catch (error) {
     return next(error);
   }
@@ -108,7 +138,7 @@ exports.deleteBook = async (req, res, next) => {
     if (invalidId(req.params.id)) return notFound(res);
     const book = await Book.findOneAndDelete({ _id: req.params.id, user: req.user._id });
     if (!book) return notFound(res);
-    return res.json({ status: true, message: "Book deleted successfully", data: null });
+    return res.json({ status: true, message: "Removed from your shelf", data: null });
   } catch (error) {
     return next(error);
   }
@@ -124,11 +154,11 @@ exports.getSummary = async (req, res, next) => {
         tbr: { $sum: { $cond: [{ $eq: ["$status", "tbr"] }, 1, 0] } },
         reading: { $sum: { $cond: [{ $eq: ["$status", "reading"] }, 1, 0] } },
         read: { $sum: { $cond: [{ $eq: ["$status", "read"] }, 1, 0] } },
-        genreNames: { $addToSet: { $toLower: "$genre" } },
+        favourites: { $sum: { $cond: ["$favourite", 1, 0] } },
       } },
-      { $project: { _id: 0, total: 1, tbr: 1, reading: 1, read: 1, genres: { $size: "$genreNames" } } },
+      { $project: { _id: 0 } },
     ]);
-    return res.json({ status: true, message: "Collection summary fetched successfully", data: summary || { total: 0, tbr: 0, reading: 0, read: 0, genres: 0 } });
+    return res.json({ status: true, message: "Summary fetched", data: summary || { total: 0, tbr: 0, reading: 0, read: 0, favourites: 0 } });
   } catch (error) {
     return next(error);
   }

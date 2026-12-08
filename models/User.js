@@ -23,6 +23,18 @@ const userSchema = new mongoose.Schema(
       unique: true,
       match: [/^\d{10}$/, "Please provide a valid 10-digit phone number"],
     },
+    // public profile: bookgram.app/@username (private until the reader turns it on)
+    username: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      unique: true,
+      sparse: true,
+      match: [/^[a-z0-9_.]{3,24}$/, "Username can use 3–24 letters, numbers, dots and underscores"],
+    },
+    isPublic: { type: Boolean, default: false },
+    bio: { type: String, trim: true, maxlength: 160, default: "" },
+    readingGoal: { type: Number, min: 0, max: 1000, default: 0 }, // books this year
     password: {
       type: String,
       required: [true, "Password is required"],
@@ -48,6 +60,10 @@ userSchema.methods.toSafeObject = function toSafeObject() {
     name: this.name,
     email: this.email,
     phone: this.phone || null,
+    username: this.username || null,
+    isPublic: this.isPublic,
+    bio: this.bio,
+    readingGoal: this.readingGoal,
     createdAt: this.createdAt,
   };
 };

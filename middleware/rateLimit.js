@@ -19,3 +19,20 @@ exports.authRateLimit = (req, res, next) => {
   current.count += 1;
   return next();
 };
+
+// book search calls outside APIs: keep any one visitor from burning through the daily quota
+const searches = new Map();
+exports.searchRateLimit = (req, res, next) => {
+  const key = req.ip;
+  const now = Date.now();
+  const current = searches.get(key);
+  if (!current || now - current.startedAt >= 60 * 1000) {
+    searches.set(key, { count: 1, startedAt: now });
+    return next();
+  }
+  if (current.count >= 40) {
+    return res.status(429).json({ status: false, message: "Searching too fast. Give it a minute.", errors: [] });
+  }
+  current.count += 1;
+  return next();
+};

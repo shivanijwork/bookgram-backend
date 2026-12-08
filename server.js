@@ -4,6 +4,10 @@ const dotenv = require("dotenv");
 const connectDB = require("./config/db");
 const userRoutes = require("./routes/userRoutes");
 const bookRoutes = require("./routes/bookRoutes");
+const journeyRoutes = require("./routes/journeyRoutes");
+const { search } = require("./controllers/searchController");
+const { profile } = require("./controllers/publicController");
+const { searchRateLimit } = require("./middleware/rateLimit");
 const { notFound, errorHandler } = require("./middleware/errorMiddleware");
 
 dotenv.config({ quiet: true });
@@ -28,9 +32,7 @@ app.use(cors({
     return callback(new Error("Origin is not allowed by CORS"));
   },
 }));
-// Spine photos are sent as compact data URLs so the app can accept uploads
-// without requiring a separate cloud-storage account.
-app.use(express.json({ limit: "4mb" }));
+app.use(express.json({ limit: "200kb" }));
 app.use(async (req, res, next) => {
   try {
     await connectDB();
@@ -41,6 +43,9 @@ app.use(async (req, res, next) => {
 });
 app.use("/api/users", userRoutes);
 app.use("/api/books", bookRoutes);
+app.use("/api/me", journeyRoutes);
+app.get("/api/search", searchRateLimit, search);
+app.get("/api/u/:username", profile);
 
 app.get("/", (req, res) => res.send("Bookgram API running"));
 app.use(notFound);
